@@ -7,12 +7,16 @@
 
 結果以 **Word 註解** 標在原文上（高嚴重度另加黃色螢光），可下載標註版 .docx 與問題清單 CSV。
 
-## 登入方式
+## 連線 Claude 的兩種方式
 
-每位使用者在側邊欄貼上**自己的 Anthropic API 金鑰**（到 [Claude Console](https://platform.claude.com/settings/keys) 建立），
+**1. 本機 Claude Code 模式（用訂閱，不需 API 金鑰）**
+在自己電腦安裝 [Claude Code](https://claude.com/claude-code) 並用 Pro/Max 帳號登入（終端機執行 `claude`），
+再於本機執行此網站（見下方），側邊欄選「本機 Claude Code（用訂閱）」。會使用你的訂閱額度。
+部署在 Streamlit Cloud 的網站沒有這個選項。
+
+**2. API 金鑰模式**
+在側邊欄貼上自己的 Anthropic API 金鑰（到 [Claude Console](https://platform.claude.com/settings/keys) 建立），
 費用記在各自的帳號。金鑰只存在該使用者的瀏覽工作階段，不寫入伺服器或檔案。
-
-> claude.ai 的訂閱帳號（Pro/Max）無法授權第三方網站呼叫 Claude，因此用 API 金鑰登入。
 
 ## 本機執行
 
@@ -46,4 +50,5 @@ checker/excel_parser.py Excel 轉成含儲存格座標的文字
 checker/rules.py       規則檢查
 checker/llm.py         Claude 檢查（結構化輸出）
 checker/annotate.py    寫入 Word 註解
+cli.py                 命令列工具（Claude Code skill 使用）
 ```

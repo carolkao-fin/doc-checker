@@ -1,6 +1,11 @@
 """呼叫 Claude 做語意層級的檢查：內文 vs 表格 vs Excel 數字是否一致、誤植、與範例格式慣例比對。"""
 from __future__ import annotations
 
+import json
+import os
+import shutil
+import subprocess
+import tempfile
 from typing import Literal
 
 import anthropic
@@ -84,6 +89,50 @@ def count_tokens(api_key: str, model: str, content: str) -> int:
     ).input_tokens
 
 
+def _to_issues(result: LLMResult) -> list[Issue]:
+    return [Issue(location=i.location, category=i.category, severity=i.severity, quote=i.quote,
+                  problem=i.problem, suggestion=i.suggestion, evidence=i.evidence, source="Claude")
+            for i in result.issues]
+
+
+# ---------- 本機模式：呼叫已用訂閱登入的 Claude Code CLI ----------
+def claude_cli_path() -> str | None:
+    return shutil.which("claude")
+
+
+def run_claude_code_check(model: str, content: str, effort: str = "high", timeout: int = 1800) -> list[Issue]:
+    exe = claude_cli_path()
+    if not exe:
+        raise RuntimeError("找不到 Claude Code（claude 指令）。請先安裝並用 claude 登入你的訂閱帳號。")
+    env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
+    cmd = [
+        exe, "-p",
+        "--output-format", "json",
+        "--model", model,
+        "--effort", effort,
+        "--system-prompt", SYSTEM,
+        "--json-schema", json.dumps(LLMResult.model_json_schema(), ensure_ascii=False),
+        "--tools", "",                 # 不給任何工具，只做文字判斷
+        "--strict-mcp-config",
+        "--setting-sources", "",
+        "--no-session-persistence",
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        proc = subprocess.run(cmd, input=content, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", env=env, cwd=tmp, timeout=timeout)
+    try:
+        out = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        msg = (proc.stderr or proc.stdout or "").strip()[:500]
+        raise RuntimeError(f"Claude Code 執行失敗：{msg or '沒有輸出'}（若尚未登入，請在終端機執行 claude 登入）")
+    if out.get("is_error") or out.get("subtype") != "success":
+        raise RuntimeError(f"Claude Code 回報錯誤：{str(out.get('result') or out.get('subtype'))[:500]}")
+    data = out.get("structured_output")
+    if data is None:
+        data = json.loads(out.get("result") or "{}")
+    return _to_issues(LLMResult.model_validate(data))
+
+
 def run_llm_check(api_key: str, model: str, content: str, effort: str = "high") -> list[Issue]:
     client = anthropic.Anthropic(api_key=api_key)
     kwargs = {}
@@ -105,7 +154,4 @@ def run_llm_check(api_key: str, model: str, content: str, effort: str = "high") 
         raise RuntimeError("Claude 拒絕處理此文件（安全機制）。")
     if msg.stop_reason == "max_tokens":
         raise RuntimeError("回覆超過長度上限，請分章節上傳或減少附件。")
-    result: LLMResult = msg.parsed_output
-    return [Issue(location=i.location, category=i.category, severity=i.severity, quote=i.quote,
-                  problem=i.problem, suggestion=i.suggestion, evidence=i.evidence, source="Claude")
-            for i in result.issues]
+    return _to_issues(msg.parsed_output)

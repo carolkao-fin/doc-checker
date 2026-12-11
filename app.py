@@ -9,7 +9,8 @@ import streamlit as st
 from checker.annotate import annotate
 from checker.docx_parser import blocks_to_prompt_text, parse_docx
 from checker.excel_parser import excel_to_text
-from checker.llm import MODELS, build_user_content, count_tokens, run_llm_check, verify_key
+from checker.llm import (MODELS, build_user_content, claude_cli_path, count_tokens,
+                         run_claude_code_check, run_llm_check, verify_key)
 from checker.rules import run_all
 
 st.set_page_config(page_title="報告格式與誤植檢查", page_icon="📝", layout="wide")
@@ -40,9 +41,21 @@ if not password_gate():
 
 
 # ---------- 側邊欄：登入（使用者自己的 Anthropic API 金鑰） ----------
+LOCAL = "本機 Claude Code（用訂閱）"
+API = "API 金鑰"
+has_cli = claude_cli_path() is not None
+
 with st.sidebar:
-    st.header("🔑 登入 Claude")
-    if st.session_state.get("api_key"):
+    st.header("🔑 連線 Claude")
+    modes = [LOCAL, API] if has_cli else [API]
+    mode = st.radio("連線方式", modes, index=0,
+                    help="本機模式只在你自己電腦執行時可用，使用已登入的 Claude Code 訂閱額度，不需 API 金鑰。")
+    if not has_cli:
+        st.caption("偵測不到 Claude Code。若要用訂閱，請在自己電腦安裝 Claude Code 後於本機執行此網站。")
+    if mode == LOCAL:
+        st.success("將使用本機 Claude Code 的訂閱帳號")
+        st.caption("若尚未登入，請先在終端機執行 `claude` 完成登入。")
+    elif st.session_state.get("api_key"):
         st.success("已登入")
         if st.button("登出"):
             for k in ("api_key", "result"):
@@ -89,7 +102,7 @@ extra = st.text_area("自訂檢查重點（選填）",
                      height=90)
 st.caption("舊版 .doc / .xls 請先在 Office 另存為 .docx / .xlsx。")
 
-need_login = use_claude and not st.session_state.get("api_key")
+need_login = use_claude and mode == API and not st.session_state.get("api_key")
 if need_login:
     st.info("要使用 Claude 深度檢查，請先在左側登入；或關閉「使用 Claude 深度檢查」只跑規則檢查。")
 
@@ -119,12 +132,16 @@ if st.button("開始檢查", type="primary", disabled=main_doc is None or need_l
             model = MODELS[model_label]
             content = build_user_content(blocks_to_prompt_text(blocks), excel_texts, example_texts, extra)
             try:
-                n_tok = count_tokens(st.session_state.api_key, model, content)
-                st.write(f"送交 Claude 檢查（輸入約 {n_tok:,} tokens，可能需要數分鐘）…")
-                if n_tok > 950_000:
-                    st.error("檔案總量超過模型上限，請減少範例或分章節檢查。")
+                if mode == LOCAL:
+                    st.write(f"送交本機 Claude Code 檢查（約 {len(content):,} 字，可能需要數分鐘）…")
+                    issues += run_claude_code_check(model, content, effort)
                 else:
-                    issues += run_llm_check(st.session_state.api_key, model, content, effort)
+                    n_tok = count_tokens(st.session_state.api_key, model, content)
+                    st.write(f"送交 Claude 檢查（輸入約 {n_tok:,} tokens，可能需要數分鐘）…")
+                    if n_tok > 950_000:
+                        st.error("檔案總量超過模型上限，請減少範例或分章節檢查。")
+                    else:
+                        issues += run_llm_check(st.session_state.api_key, model, content, effort)
             except Exception as e:
                 st.error(f"Claude 檢查失敗：{e}（下方仍顯示規則檢查結果）")
 
